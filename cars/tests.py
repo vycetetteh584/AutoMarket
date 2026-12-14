@@ -113,3 +113,151 @@ class CarAPITests(APITestCase):
         self.car.refresh_from_db()
         self.assertEqual(self.car.price, 40000)
         self.assertEqual(self.car.mileage, 45000)
+
+    def test_search_by_make(self):
+        response = self.client.get("/api/cars/?search=bmw")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["make"], "BMW")
+
+    def test_search_by_model(self):
+        response = self.client.get("/api/cars/?search=s5")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["model"], "S5")
+    
+    def test_min_price_filter(self):
+        response = self.client.get("/api/cars/?min_price=35000")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+
+        for car in response.data["results"]:
+            self.assertGreaterEqual(float(car["price"]), 35000)
+
+    def test_max_price_filter(self):
+        response = self.client.get("/api/cars/?max_price=35000")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+
+        for car in response.data["results"]:
+            self.assertLessEqual(float(car["price"]), 35000)
+    
+    def test_combined_price_filter(self):
+        response = self.client.get(
+            "/api/cars/?min_price=32000&max_price=38000"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["make"], "BMW")
+
+    def test_price_ordering_ascending(self):
+        response = self.client.get("/api/cars/?ordering=price")
+
+        self.assertEqual(response.status_code, 200)
+
+        prices = [
+            float(car["price"])
+            for car in response.data["results"]
+        ]
+
+        self.assertEqual(len(prices), 3)
+        self.assertEqual(prices, sorted(prices))
+
+    def test_price_ordering_descending(self):
+        response = self.client.get("/api/cars/?ordering=-price")
+
+        self.assertEqual(response.status_code, 200)
+
+        prices = [
+            float(car["price"])
+            for car in response.data["results"]
+        ]
+
+        self.assertEqual(len(prices), 3)
+        self.assertEqual(prices, sorted(prices, reverse=True))  
+
+    def test_pagination(self):
+        for i in range(4):
+            Car.objects.create(
+                make="Toyota",
+                model=f"Camry {i}",
+                year=2022,
+                price=25000,
+                mileage=20000,
+                seller=self.owner
+            )
+        response = self.client.get("/api/cars/?page=1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 7)
+        self.assertEqual(len(response.data["results"]), 5)
+        self.assertIsNotNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
+
+        page1_ids = {
+            car["id"] for car in response.data["results"]
+                }
+
+        response = self.client.get("/api/cars/?page=2")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 7)
+        self.assertEqual(len(response.data["results"]), 2)
+        self.assertIsNone(response.data["next"])
+        self.assertIsNotNone(response.data["previous"])
+        
+        page2_ids = {
+            car["id"] for car in response.data["results"]
+        }
+
+        self.assertTrue(page1_ids.isdisjoint(page2_ids))
+        all_ids = page1_ids | page2_ids
+        self.assertEqual(len(all_ids), 7)
+
+        expected_ids = set(
+            Car.objects.values_list("id", flat=True)
+        )
+
+        self.assertEqual(all_ids, expected_ids)
+    
+    def test_search_no_results(self):
+        response = self.client.get("/api/cars/?search=Ferrari")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
+
+    def test_invalid_ordering(self):
+        response = self.client.get(
+            "/api/cars/?ordering=color"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 3)
+        self.assertEqual(len(response.data["results"]), 3)
+
+        default_response = self.client.get("/api/cars/")
+
+        self.assertEqual(
+            response.data["results"],
+            default_response.data["results"]
+        )
+
+    def test_invalid_page(self):
+        response = self.client.get("/api/cars/?page=999")
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_conflicting_price_filters(self):
+        response = self.client.get(
+            "/api/cars/?min_price=40000&max_price=20000"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
