@@ -2,3 +2,15 @@
 .env
 .env.*
 !.env.example
+
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# Virtual environment
+.venv/
+
+# Frontend generated files
+node_modules/
+dist/
